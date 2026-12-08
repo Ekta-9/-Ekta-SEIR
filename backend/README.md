@@ -1,164 +1,69 @@
 # SEIR Backend
 
-SEIR, Software Evolution Intelligence & Risk Analysis, is a university capstone platform for understanding how a software repository evolves and where change risk may exist.
-
-This backend is the first foundation layer, approximately the first 30% of backend development. It provides stable REST APIs, persistence models, validation, and error handling so future team modules can plug into the system without tightly coupling to one another.
+SEIR (Software Evolution Intelligence & Risk Analysis) Backend is the Spring Boot 3.5.x (Java 17) integration, persistence, graph/impact engine, and REST API layer connecting `seir-analysis`, `seir-evidence`, `seir-risk`, and `frontend`.
 
 ## Technology Stack
 
 - Java 17
-- Spring Boot 3.5.x
+- Spring Boot 3.5.6
 - Maven
-- PostgreSQL
-- Spring Data JPA
+- PostgreSQL 17 (H2 in PostgreSQL mode for tests)
+- Spring Data JPA / Hibernate
 - Jakarta Validation
-- JUnit 5
-- Mockito
+- SpringDoc OpenAPI / Swagger UI (`/swagger-ui.html`, `/api/docs`)
+- JUnit 5 & Mockito
 
-## Current Scope
+## Implemented Capabilities
 
-Implemented now:
+- **Repository Management:** Registration with URL/key validation and duplicate protection (`409`), listing, lookup by numeric ID or slug/repoKey, metadata updates, deletion with cascading cleanup, and evidence coverage reporting.
+- **Analysis Lifecycle:** Job creation (`QUEUED`), synchronous and asynchronous execution (`RUNNING` -> `COMPLETED` / `FAILED`), per-stage tracking (`STATIC`, `GIT`, `CONFIG`, `RUNTIME`, `EXTERNAL`, `RISK`), manual completion for ingested runs, and job deletion.
+- **Module Integrations:** Subprocess adapters (`GitWorkspaceService`, `SeirAnalysisClient`, `SeirEvidenceClient`, `SeirRiskClient`) plus contract-validated HTTP ingestion endpoints (`/api/analyses/{id}/ingest/*`).
+- **Component & Dependency Management:** Persistence, validation (missing target checks, self-loop rejection, duplicate edge detection), and dependency count maintenance.
+- **Dependency Graph & Impact Analysis:** Graph generation (`nodes`, `edges`, `cycles`, `metrics`), Tarjan strongly-connected-component cycle detection, and cycle-safe reverse-BFS impact analysis with `maxDepth`, propagation paths, configuration references, and subgraph extraction.
+- **Evidence & Risk Assessment:** Enforcement of `contracts/CONVENTIONS.md` v1.2.0 rules, `seir-risk` ML prediction integration when trained model weights exist, and an honest, documented `evidence-baseline@1.0.0` fallback when model artifacts are unavailable.
+- **Frontend Compatibility:** CORS enabled for Vite (`http://localhost:5173`) and DTOs aligned with `frontend/src/types/domain.ts` and `frontend/src/services/*.ts`.
 
-- Spring Boot project foundation
-- Health API
-- Repository registration API
-- Analysis job creation API
-- Analysis status lookup API
-- Basic validation and global exception handling
-- Focused controller and service tests
+## Environment Variables
 
-Intentionally not implemented yet:
+| Variable | Default | Purpose |
+|---|---|---|
+| `DB_URL` | `jdbc:postgresql://localhost:5432/seir` | PostgreSQL JDBC URL |
+| `DB_USERNAME` | `seir` | PostgreSQL username |
+| `DB_PASSWORD` | _(empty)_ | PostgreSQL password |
+| `SERVER_PORT` | `8080` | HTTP port |
+| `SEIR_CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Allowed CORS origins |
+| `SEIR_WORKSPACE_DIR` | `./workspace` | Directory for cloned repos and evidence outputs |
+| `SEIR_PYTHON_EXECUTABLE` | `python` | Python executable for module adapters |
+| `SEIR_GIT_EXECUTABLE` | `git` | Git CLI executable |
+| `SEIR_ANALYSIS_ENABLED` | `true` | Enable `seir-analysis` subprocess integration |
+| `SEIR_ANALYSIS_DIR` | `../seir-analysis` | Path to `seir-analysis` |
+| `SEIR_EVIDENCE_ENABLED` | `true` | Enable `seir-evidence` subprocess integration |
+| `SEIR_EVIDENCE_DIR` | `../seir-evidence` | Path to `seir-evidence` |
+| `SEIR_RISK_ENABLED` | `true` | Enable `seir-risk` subprocess integration |
+| `SEIR_RISK_DIR` | `../seir-risk` | Path to `seir-risk` |
+| `SEIR_RISK_MODEL_DIR` | `../seir-risk/models/xgb-risk@0.2.0` | Path to trained `seir-risk` model directory |
 
-- Static code analysis
-- Dependency graph generation
-- Git mining or commit analysis
-- Runtime/configuration analysis
-- AI explanations
-- Risk scoring
-- Impact analysis
-- Authentication
-- Frontend integration
-- Distributed/asynchronous processing
+## Setup & Run Locally
 
-## Run Locally
-
-From the backend folder:
+1. Create a PostgreSQL database (e.g. `seir`) and configure `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`.
+2. From `backend/`:
 
 ```bash
 mvn spring-boot:run
 ```
 
-The API starts on port `8080` by default.
+3. Open Swagger UI at `http://localhost:8080/swagger-ui.html` or check `GET http://localhost:8080/api/health`.
 
-## Database Configuration
-
-The backend is configured for PostgreSQL using environment variables:
-
-```bash
-DB_URL=jdbc:postgresql://localhost:5432/seir
-DB_USERNAME=seir
-DB_PASSWORD=your-local-password
-```
-
-Safe local defaults are provided in `src/main/resources/application.properties`, but no secrets are committed.
-
-## Tests
-
-Run:
+## Testing
 
 ```bash
 mvn clean test
 ```
 
-Tests use an in-memory H2 database in PostgreSQL compatibility mode where persistence context is needed.
+Tests run against an H2 in-memory database in PostgreSQL compatibility mode (`MODE=PostgreSQL`).
 
-## API Endpoints
+## Documentation
 
-### Health
-
-`GET /api/health`
-
-Response:
-
-```json
-{
-  "status": "UP",
-  "service": "SEIR Backend"
-}
-```
-
-### Register Repository
-
-`POST /api/repositories`
-
-Request:
-
-```json
-{
-  "url": "https://github.com/example/payment-system"
-}
-```
-
-Response:
-
-```json
-{
-  "id": 1,
-  "url": "https://github.com/example/payment-system",
-  "createdAt": "2026-01-01T00:00:00Z"
-}
-```
-
-### Create Analysis Job
-
-`POST /api/analyses`
-
-Request:
-
-```json
-{
-  "repositoryId": 1
-}
-```
-
-Response:
-
-```json
-{
-  "id": 1,
-  "repositoryId": 1,
-  "status": "QUEUED",
-  "createdAt": "2026-01-01T00:00:00Z"
-}
-```
-
-### Get Analysis Job
-
-`GET /api/analyses/{id}`
-
-Response:
-
-```json
-{
-  "id": 1,
-  "repositoryId": 1,
-  "status": "QUEUED",
-  "createdAt": "2026-01-01T00:00:00Z"
-}
-```
-
-## Data Model
-
-Current entities:
-
-- `Repository`: `id`, `url`, `createdAt`
-- `AnalysisJob`: `id`, `repository`, `status`, `createdAt`
-
-Analysis status values:
-
-- `QUEUED`
-- `RUNNING`
-- `COMPLETED`
-- `FAILED`
-
-Future modules can add `Component`, `Dependency`, `Evidence`, `RiskAssessment`, and `ImpactAnalysis` after the team is ready for those parts.
+- [Architecture](../docs/ARCHITECTURE.md)
+- [API Contract](../docs/API-CONTRACT.md)
+- [Data Contracts](../contracts/CONVENTIONS.md)
