@@ -48,6 +48,26 @@ class Settings:
     # --- Network ---------------------------------------------------------------
     git_timeout_seconds: int = 600
 
+    # --- Runtime evidence (Phase 5) ---------------------------------------------
+    # Class kinds OpenTelemetry auto-instrumentation creates spans for (simple-name
+    # globs, comma-separated). Only for these does "not seen in traces" mean anything;
+    # for any other class (e.g. a data class) absence is UNKNOWN, never "unused".
+    runtime_observable_patterns: str = "*Controller,*Repository,*RepositoryImpl,*Resource,*Service,*Client"
+
+    # --- Explainer (Phase 6) -----------------------------------------------------
+    # Local, free LLM served by Ollama. Temperature 0 + fixed seed make the
+    # output as repeatable as the model allows (report §7.5 "consistency").
+    ollama_url: str = "http://localhost:11434"
+    # Chosen from docs/EXPLANATION_EVAL.md: passes every automatic check, stable across runs,
+    # ~10 s on a 4 GB laptop GPU. qwen2.5:7b reads better but needs ~40 s on the same laptop.
+    ollama_model: str = "llama3.2:3b"
+    llm_timeout_seconds: int = 180
+    llm_temperature: float = 0.0
+    llm_seed: int = 42
+    # At most this many config references are listed one by one per category;
+    # the rest stay visible through config_reference_count.
+    max_listed_config_refs: int = 5
+
     @property
     def repos_dir(self) -> Path:
         return self.workspace_dir / "repos"

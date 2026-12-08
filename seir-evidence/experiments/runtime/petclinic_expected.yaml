@@ -1,0 +1,32 @@
+# Ground truth for the runtime-evidence experiment (Data & Evolution report §7.4).
+# Repository: spring-projects/spring-petclinic @ 818c4136ea97 (Spring Boot 4.1).
+# Built by reading the source: which classes the workload in scripts/run_runtime_demo.py executes.
+# CrashController (/oups) is deliberately NOT exercised: a correct collector must not report it.
+
+workload: >-
+  GET /, /owners/find, /owners?lastName=, /owners/1, /owners/1/edit, /owners/new,
+  POST /owners/new, GET /owners/1/pets/new, GET + POST /owners/1/pets/1/visits/new,
+  GET /vets.html, /vets (JSON)
+
+# Classes the tracer CAN see (controllers, repositories) — the precision/recall target.
+expected_components:
+  - WelcomeController
+  - OwnerController
+  - OwnerRepository
+  - PetController
+  - PetTypeRepository
+  - VisitController
+  - VetController
+  - VetRepository
+
+# Classes the workload also uses that get no spans of their own. They are seen only if a
+# database (Hibernate) span names them; otherwise they must come out UNKNOWN, never "unused".
+
+used_but_not_instrumentable:
+  - Owner
+  - Pet
+  - PetType
+  - Visit
+  - Vet
+  - Vets
+  - Specialty

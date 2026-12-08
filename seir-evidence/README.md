@@ -1,15 +1,18 @@
 # seir-evidence — SEIR Evidence & Evolution (Member 5)
 
-Collects the evidence that source-code analysis alone cannot see — **Git history** and
-**configuration files** (runtime usage is next) — and turns repository history into the
-**labelled dataset** the risk model is trained on. It also owns the team's **shared contracts**
-and the **shared feature function** used by the risk model.
+Collects the evidence that source-code analysis alone cannot see — **Git history**,
+**configuration files** and **runtime traces** (OpenTelemetry) — turns repository history into
+the **labelled dataset** the risk model is trained on, and explains a proposed change with an
+**evidence-grounded LLM explanation** and rule-based recommendation. It also owns the team's
+**shared contracts** and the **shared feature function** used by the risk model.
 
 ```
 Repository ─► History reader ─► Git evidence ────────┐
   (git)       git_log.py         git_history.py      ├─► EvidenceItem (shared contract) ─► backend / risk model / explainer
-          └─► Config scanner ─────────────────────────┘
-              config_files.py
+          ├─► Config scanner ─────────────────────────┤
+          │   config_files.py                          │
+  (app) ──┴─► Trace reader ───────────────────────────┘      evidence ─► explain/ ─► Explanation
+  OpenTelemetry runtime_traces.py                                       (facts, rules, Ollama, checker)
                                          │
                       history + labels   ▼
                  dataset/ ─► cases.parquet ─► seir_features ─► risk model (seir-risk)
@@ -20,9 +23,11 @@ Repository ─► History reader ─► Git evidence ────────┐
 | Shared contracts | `app/schema/` → exported to `../contracts/` | `Component`, `DependencyEdge`, `EvidenceItem`, `ChangeCase`, `RiskAssessment`, `Explanation` (Pydantic + JSON Schema) |
 | Git evidence | `app/collectors/git_log.py`, `git_history.py` | One-pass `git log`, rename-aware; 9 history features per class **as of any moment**, plus co-change edges |
 | Configuration evidence | `app/collectors/config_files.py` | Finds classes named in runtime / test / build configuration at any commit; flags stale references |
+| Runtime evidence | `app/collectors/runtime_traces.py` | OpenTelemetry spans → `observed_use`, `execution_count`, coverage; unseen classes the tracer cannot see stay UNKNOWN |
 | Pipeline | `app/pipeline.py` | `analyze_repository()`: all evidence for one repository snapshot |
 | Dataset | `app/dataset/` | Change cases, SZZ bug tracing, `labels@1.0`, leakage-safe features, splits, quality report |
 | Shared features | `seir_features/` | `evidence_to_features()` — the ONE evidence → model-input conversion, used by the dataset **and** the risk model |
+| Explainer | `app/explain/` | Evidence → labelled facts → rule-based recommendation → local LLM (Ollama) wording → evidence checker → `Explanation` |
 
 ## Setup
 
@@ -33,7 +38,7 @@ python -m venv .venv
 .venv/Scripts/activate                  # Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
 pip install -e ".[dev]"
-python -m pytest                        # 140 tests
+python -m pytest                        # 184 tests
 ```
 
 ## Usage
@@ -45,6 +50,17 @@ python -m scripts.run_analysis https://github.com/spring-projects/spring-petclin
 
 # Training dataset for the risk model (repositories listed and pinned in corpus.yaml; ~10 min)
 python -m scripts.build_dataset --version v4
+
+# Explain one component (needs Ollama running: `ollama pull llama3.2:3b`; add --template for no LLM)
+python -m scripts.explain data/spring-projects__spring-petclinic/7080682d3e2a Vets --action DELETE --show-facts
+
+# Evaluate the explainer: coverage, hallucination, consistency per model (report §19)
+python -m scripts.evaluate_explanations --models template llama3.2:3b qwen2.5:3b
+
+# Runtime evidence from OpenTelemetry traces you already have
+python -m scripts.collect_runtime data/<repo>/<snapshot> traces.log --coverage PARTIAL --workload "..."
+# ... or the full petclinic experiment: start app with the agent, workload, score (docs/RUNTIME_EVIDENCE.md)
+python -m scripts.run_runtime_demo
 
 # Regenerate ../contracts/schemas after changing app/schema
 python -m scripts.export_schemas
@@ -88,7 +104,8 @@ repositories, deterministic IDs).
 ```
 app/
   schema/            shared contracts (source of truth for ../contracts)
-  collectors/        git_log.py, git_history.py, config_files.py
+  collectors/        git_log.py, git_history.py, config_files.py, runtime_traces.py
+  explain/           facts, recommend (rules), llm (Ollama), checker, explainer
   dataset/           cases, commit_filters, szz, labels, features, config_history, splits, quality, build
   pipeline.py        analyze_repository(): all evidence for one snapshot
   inventory.py       class list for a snapshot (until Member 4's parser feeds Component records)
@@ -99,11 +116,24 @@ app/
 seir_features/       shared evidence -> model-input conversion (no dependencies)
 scripts/             command-line entry points (above)
 tests/               pytest suite (real throw-away git repositories, no mocks of git)
-docs/                DATASET.md (short guide), member3-handover.md (full hand-over to the risk model)
+docs/                DATASET.md, member3-handover.md, EXPLANATION_EVAL.md, RUNTIME_EVIDENCE.md (measured results)
+experiments/         runtime/petclinic_expected.yaml (ground truth for the runtime experiment)
 corpus.yaml          repositories used for the dataset, pinned to exact commits
 ```
 
 Team-wide naming rules and contracts: [../contracts/CONVENTIONS.md](../contracts/CONVENTIONS.md).
+
+## How the explainer stays grounded
+
+The LLM never decides anything. Rules pick the recommendation and checklist; the LLM only
+words the evidence, citing fact labels (`E1`, `E2`, …) that map to real `evidence_id`s; a
+checker then rejects any sentence that cites nothing, invents a number, or overclaims
+("unused", "definitely safe"), and any summary that contradicts a blocked change. Safety nets
+keep the output complete: skipped uncertainties and blockers are added back, and if Ollama is
+down or nothing survives the checker, a deterministic template explanation is used.
+Missing sources (runtime, static, external) always appear as explicit "unknown" facts.
+
+Model: `SEIR_OLLAMA_MODEL` (default in `app/config.py`). Measured results: `docs/EXPLANATION_EVAL.md`.
 
 ## Known limitations
 
@@ -112,5 +142,9 @@ Team-wide naming rules and contracts: [../contracts/CONVENTIONS.md](../contracts
   is heuristic (manual precision review pending).
 - **Configuration**: files are scanned line by line (robust to templating, but no YAML key paths);
   only class names and Spring bean references are recognised.
-- **Runtime evidence** is not implemented yet (Phase 5); it can never exist for historical cases.
+- **Runtime evidence** needs a running application and the OpenTelemetry agent; it can never
+  exist for historical dataset cases, so it is used at analysis time, not as a model feature.
+  Measured on one app and workload only (docs/RUNTIME_EVIDENCE.md).
+- **Explainer** quality depends on the local model; the checker catches invented numbers,
+  wrong citations, overclaims and contradictions, not every subtle misreading (docs/EXPLANATION_EVAL.md).
 - **Structural features** (dependents, size) for the dataset are pending from the software-analysis module.
